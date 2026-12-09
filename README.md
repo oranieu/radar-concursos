@@ -1,18 +1,17 @@
 # Radar Concursos
 
-Painel de publicações sobre concursos públicos com filtros, favoritos e atualização automática.
+Site: https://oranieu.github.io/radar-concursos/
 
-## Uso
-Site público no GitHub Pages. A atualização é agendada a cada hora (17 minutos depois da hora UTC) pelo GitHub Actions. A página verifica novas coletas a cada 5 minutos enquanto aberta. Favoritos são mantidos somente no navegador.
+## Fontes
 
-## Fonte e alcance
-O índice RSS de notícias fornece títulos, data, veículo e links; o projeto não reproduz o texto integral das matérias. Classificações por estado, área e etapa são inferidas do título. A API pública Querido Diário fornece ocorrências em diários municipais quando responde, com atribuição (CC BY 4.0). Cada registro representa uma publicação, não um concurso consolidado. A situação de inscrições e documentos oficiais precisam ser conferidos no órgão ou banca. A cobertura é parcial e o serviço pode ter atraso.
+O catálogo de inscrições abertas vem do [Vagalix Dados Abertos](https://www.vagalix.com.br/dados/), sob licença CC BY 4.0, com atribuição e link em cada ficha. O arquivo JSON fornece órgão, UF, cidade, banca, vagas, salário mínimo e máximo, prazo, prova e URL do edital quando disponíveis. A fonte atualiza sua própria base diariamente; o site coleta esse arquivo duas vezes por hora.
 
-O PCI Concursos não é integrado, pois seus termos exigem autorização para uso em sites de terceiros.
+Os índices RSS de notícias complementam o catálogo na aba Notícias. Etapa, estado e área inferidos de manchetes podem falhar. A fonte Querido Diário foi retirada após erros recorrentes de conexão. O PCI Concursos não é integrado sem autorização de uso em terceiros.
+
+A cobertura é parcial e não equivale a um cadastro oficial de todos os concursos. Confira retificações, cargos e requisitos no edital ou na banca. Matérias em comum exigem o conteúdo programático dos editais e ainda não são fornecidas nesta base.
 
 ## Operação
-O fluxo `.github/workflows/update.yml` coleta notícias, preserva registros por até 120 dias e publica no GitHub Pages. Falha total mantém a última base e interrompe o fluxo; falhas parciais são indicadas no site. Configurar Settings > Pages > Build and deployment > GitHub Actions. Executar o fluxo manualmente na aba Actions para a primeira publicação.
 
-O GitHub Pages e runners padrão de Actions são gratuitos em repositórios públicos, sujeitos aos limites. Agendamentos podem atrasar ou parar após 60 dias de inatividade no repositório. Acompanhe a aba Actions.
+O fluxo `.github/workflows/update.yml` agenda coletas aos minutos 17 e 47 de cada hora UTC. O GitHub pode atrasar a execução. A página verifica novas publicações a cada cinco minutos enquanto aberta. Se uma fonte falhar, a última base disponível é preservada e a saúde da fonte aparece no site. Favoritos e alertas ficam apenas no navegador.
 
-Python 3.11+ sem dependências: `python collect.py`.
+Para executar manualmente, use Actions > Atualizar e publicar Radar Concursos > Run workflow. Python 3.12 sem dependências externas: `python collect.py`.
