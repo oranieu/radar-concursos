@@ -38,9 +38,6 @@ AREAS = {
 QUERIES = [
     ('panorama', '"concurso público" (edital OR inscrições OR retificação) when:21d'),
     ('policial', '(concurso OR edital) (polícia OR policial OR militar OR bombeiros OR guarda) when:21d'),
-    ('juridica', 'concurso (tribunal OR ministério público OR defensoria OR procuradoria) when:21d'),
-    ('fiscal', 'concurso (receita OR sefaz OR auditor OR "tribunal de contas") when:21d'),
-    ('demais', 'concurso (professor OR saúde OR administrativo OR banco OR tecnologia) when:21d'),
     ('oficiais', '("concurso público" OR "processo seletivo") (site:gov.br OR site:jus.br OR site:mp.br OR site:leg.br) when:21d'),
 ]
 
@@ -137,12 +134,13 @@ def parse_rss(data, source_id):
 
 def feed_job(key,q):
     url='https://news.google.com/rss/search?'+urllib.parse.urlencode(dict(q=q,hl='pt-BR',gl='BR',ceid='BR:pt-419'))
-    started=time.monotonic()
-    try:
-        rows=parse_rss(download(url),key)
-        return rows,dict(id=key,name='Índice de notícias · '+key,url=url,ok=True,count=len(rows),checked_at=STAMP)
-    except Exception as e:
-        return [],dict(id=key,name='Índice de notícias · '+key,url=url,ok=False,count=0,error=type(e).__name__,checked_at=STAMP)
+    for attempt in range(2):
+        try:
+            rows=parse_rss(download(url),key)
+            return rows,dict(id=key,name='Índice de notícias · '+key,url=url,ok=True,count=len(rows),checked_at=STAMP)
+        except Exception as e:
+            if attempt==0: time.sleep(2)
+    return [],dict(id=key,name='Índice de notícias · '+key,url=url,ok=False,count=0,error=type(e).__name__,checked_at=STAMP)
 
 def catalog_job():
     url='https://www.vagalix.com.br/dados/concursos-abertos.json'
