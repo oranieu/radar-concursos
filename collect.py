@@ -85,7 +85,10 @@ def classify(title):
     else: stage = 'Atualização'
     levels = [label for term,label in [('fundamental','Fundamental'),('medio','Médio'),('tecnico','Técnico'),('superior','Superior')] if re.search(r'\b(?:nivel|ensino)\s+'+term+r'\b',n)]
     v = re.search(r'\b(\d[\d.]*\s*(?:mil)?)\s+vagas\b',n)
-    salary = re.search(r'R\$\s*[\d.,]+(?:\s*mil)?',title,re.I)
+    salary = re.search(r'R\$\s*\d[\d.,]*(?:\s*mil)?\b',title,re.I)
+    # Manchetes truncadas (ex.: "R$ 37 mi") não são valores confiáveis.
+    if salary and re.match(r'\s*mi\b', title[salary.end():], re.I):
+        salary = None
     return dict(ufs=ufs,areas=areas,stage=stage,levels=levels,vacancies=v.group(1) if v else None,salary=salary.group(0) if salary else None)
 
 def relevant(title, publisher):
