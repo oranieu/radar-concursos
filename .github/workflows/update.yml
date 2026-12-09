@@ -47,6 +47,8 @@ jobs:
         with:
           path: dist
           retention-days: 1
+      - name: Aguardar indexação do artefato Pages
+        run: sleep 20
       - name: Publicar
         id: deploy
         uses: actions/deploy-pages@v4
