@@ -1,4 +1,4 @@
-"""Radar Concursos: coleta de índices RSS e da API pública Querido Diário.
+"""Radar Concursos: coleta de notícias RSS e dados abertos Vagalix.
 
 Somente títulos, links, datas e metadados; não copia matérias nem usa a base PCI.
 Python 3.11+, sem dependências e sem chaves de API.
@@ -144,44 +144,75 @@ def feed_job(key,q):
     except Exception as e:
         return [],dict(id=key,name='Índice de notícias · '+key,url=url,ok=False,count=0,error=type(e).__name__,checked_at=STAMP)
 
-def qd_job():
-    url='https://api.queridodiario.ok.org.br/gazettes?'+urllib.parse.urlencode(dict(querystring='"concurso público"',published_since=(NOW-dt.timedelta(days=7)).date().isoformat(),size=50,sort_by='descending_date',excerpt_size=300,number_of_excerpts=1))
+def catalog_job():
+    url='https://www.vagalix.com.br/dados/concursos-abertos.json'
     try:
         raw=json.loads(download(url)); rows=[]
-        if not isinstance(raw.get('gazettes'),list): raise ValueError('Formato inesperado da API')
-        for g in raw['gazettes']:
-            url_doc=safe_url(g.get('url'))
-            if not url_doc: continue
-            city=clean(g.get('territory_name','Município')); uf=g.get('state_code','')
-            excerpt=clean(' '.join(g.get('excerpts') or []))[:300]
-            published=str(g.get('date',''))[:10]
-            try: dt.date.fromisoformat(published)
+        if raw.get('licenca')!='CC BY 4.0' or not isinstance(raw.get('concursos'),list):
+            raise ValueError('Formato ou licença inesperados')
+        ref=dt.date.fromisoformat(raw['data_referencia'])
+        if ref > NOW.date()+dt.timedelta(days=1) or ref < NOW.date()-dt.timedelta(days=10):
+            raise ValueError('Catálogo sem atualização recente')
+        for c in raw['concursos']:
+            slug=str(c.get('slug') or '')
+            page=safe_url(c.get('url'))
+            if not slug or not page or not clean(c.get('orgao')): continue
+            end=str(c.get('inscricao_fim') or '')
+            try:
+                if dt.date.fromisoformat(end)<NOW.date(): continue
             except ValueError: continue
-            fields=classify(excerpt); fields.update(ufs=[uf] if uf in STATES else [],stage='Publicação em diário')
-            rows.append(dict(id=hashlib.sha256(url_doc.encode()).hexdigest()[:20],title='Concurso público · Diário de '+city+((' / '+uf) if uf else ''),url=url_doc,source='Querido Diário · '+city,source_url='https://queridodiario.ok.org.br',official=False,published_at=published+'T12:00:00+00:00',observed_at=STAMP,first_seen_at=STAMP,summary=excerpt or 'Ocorrência de concurso público em diário municipal. Abra o documento para identificar o certame e a etapa.',kind='diario',status='Não verificada no edital',**fields))
-        return rows,dict(id='querido-diario',name='Querido Diário · API de diários municipais',url='https://docs.queridodiario.ok.org.br/pt-br/latest/utilizando/api-publica.html',ok=True,count=len(rows),checked_at=STAMP)
+            uf=str(c.get('uf') or '').upper()
+            def amount(key):
+                try:
+                    n=float(c[key])
+                    return n if 0<n<1_000_000 else None
+                except (ValueError,TypeError,KeyError): return None
+            def datefield(key):
+                try: return dt.date.fromisoformat(str(c.get(key))).isoformat()
+                except ValueError: return None
+            levels=c.get('niveis') or []
+            if isinstance(levels,str): levels=levels.split(',')
+            levels=[{'medio':'Médio','tecnico':'Técnico','superior':'Superior','fundamental':'Fundamental'}.get(norm(str(v).strip())) for v in levels]
+            levels=[v for v in levels if v]
+            title=clean(c['orgao'])
+            areas=classify(title)['areas']
+            rows.append(dict(id='vagalix:'+slug,title=title,url=page,edital_url=safe_url(c.get('edital_url')),
+                source='Vagalix',source_url='https://www.vagalix.com.br/dados/',license='CC BY 4.0',
+                ufs=[uf] if uf in STATES else [],areas=areas,levels=levels,
+                vacancies=c.get('vagas') if isinstance(c.get('vagas'),int) and c['vagas']>=0 else None,
+                reserve=bool(c.get('cadastro_reserva')),salary_min=amount('salario_min'),salary_max=amount('salario_max'),
+                banca=clean(c.get('banca')),city=clean(c.get('cidade')),inscricao_inicio=datefield('inscricao_inicio'),
+                inscricao_fim=end,prova=datefield('prova'),conferido_em=datefield('conferido_em'),
+                reference_date=ref.isoformat(),kind='concurso'))
+        if not rows: raise ValueError('Catálogo vazio')
+        return rows,dict(id='vagalix',name='Vagalix · dados abertos CC BY 4.0',url='https://www.vagalix.com.br/dados/',ok=True,count=len(rows),checked_at=STAMP)
     except Exception as e:
-        return [],dict(id='querido-diario',name='Querido Diário · API de diários municipais',url='https://docs.queridodiario.ok.org.br/pt-br/latest/utilizando/api-publica.html',ok=False,count=0,error=type(e).__name__,checked_at=STAMP)
+        return [],dict(id='vagalix',name='Vagalix · dados abertos CC BY 4.0',url='https://www.vagalix.com.br/dados/',ok=False,count=0,error=type(e).__name__,checked_at=STAMP)
 
 def collect():
     target=ROOT/'data'/'news.json'
     previous=json.loads(target.read_text()) if target.exists() else {'items':[]}
     found=[]; health=[]
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        jobs=[pool.submit(feed_job,k,q) for k,q in QUERIES]+[pool.submit(qd_job)]
+        jobs=[pool.submit(feed_job,k,q) for k,q in QUERIES]
+        catalog_future=pool.submit(catalog_job)
         for future in concurrent.futures.as_completed(jobs):
             rows, status=future.result(); found.extend(rows);health.append(status)
+        contests,catalog_status=catalog_future.result()
+        health.append(catalog_status)
     healthy=[s for s in health if s['ok']]
     if not healthy:
         print('Todas as fontes falharam; arquivo anterior preservado.',file=sys.stderr)
         raise SystemExit(1)
-    merged={x['id']:x for x in previous.get('items',[]) if x.get('published_at','') >= (NOW-dt.timedelta(days=120)).isoformat() and (x.get('kind')=='diario' or relevant(x['title'],x['source']))}
+    merged={x['id']:x for x in previous.get('items',[]) if x.get('kind')=='noticia' and x.get('published_at','') >= (NOW-dt.timedelta(days=120)).isoformat() and relevant(x['title'],x['source'])}
     for row in found:
         if row['id'] in merged: row['first_seen_at']=merged[row['id']].get('first_seen_at',STAMP)
         merged[row['id']]=row
     items=sorted(merged.values(),key=lambda x:x['published_at'],reverse=True)[:2000]
-    if not items: raise SystemExit('Coleta sem registros. Não publica base vazia.')
-    output=dict(schema_version=1,updated_at=STAMP,refresh_minutes=60,coverage='Publicações recentes indexadas pelas fontes consultadas; não é um cadastro completo de todos os concursos do Brasil.',items=items,sources=sorted(health,key=lambda x:x['id']))
+    if not contests:
+        contests=[x for x in previous.get('contests',[]) if x.get('inscricao_fim','') >= NOW.date().isoformat()]
+    if not items and not contests: raise SystemExit('Coleta sem registros. Não publica base vazia.')
+    output=dict(schema_version=2,updated_at=STAMP,refresh_minutes=30,coverage='Catálogo de inscrições abertas do Vagalix (CC BY 4.0) e notícias RSS complementares; cobertura parcial.',items=items,contests=contests,sources=sorted(health,key=lambda x:x['id']))
     target.parent.mkdir(exist_ok=True)
     temp=target.with_suffix('.tmp');temp.write_text(json.dumps(output,ensure_ascii=False,separators=(',',':')));temp.replace(target)
     print(json.dumps({'items':len(items),'sources_ok':len(healthy),'sources_total':len(health),'updated_at':STAMP},ensure_ascii=False))
