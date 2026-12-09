@@ -2,7 +2,7 @@ name: Atualizar e publicar Radar Concursos
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 * * * *'
+    - cron: '17,47 * * * *'
   push:
     branches: [main]
     paths-ignore: ['data/**', 'README.md']
