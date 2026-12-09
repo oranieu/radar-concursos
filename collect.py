@@ -4,10 +4,12 @@ Somente títulos, links, datas e metadados; não copia matérias nem usa a base 
 Python 3.11+, sem dependências e sem chaves de API.
 """
 import concurrent.futures
+import csv
 import datetime as dt
 import email.utils
 import hashlib
 import html
+import io
 import json
 import os
 from pathlib import Path
@@ -92,8 +94,8 @@ def relevant(title, publisher):
     if norm(publisher) in ['instagram','facebook','youtube','tiktok']: return False
     return bool(re.search(r'\bconcursos?\b|\bcpnu\b|\bcnu\b|processo seletivo|selecao publica',norm(title)))
 
-def download(url):
-    req = urllib.request.Request(url, headers={'User-Agent':'RadarConcursos/1.0 (RSS reader; hourly)','Accept':'application/rss+xml, application/json, application/xml, text/xml'})
+def download(url, user_agent=None):
+    req = urllib.request.Request(url, headers={'User-Agent':user_agent or 'RadarConcursos/1.0 (RSS reader; hourly)','Accept':'*/*'})
     with urllib.request.urlopen(req,timeout=25) as response:
         if int(response.headers.get('Content-Length','0')) > 8_000_000: raise ValueError('Fonte muito grande')
         data = response.read(8_000_001)
@@ -187,6 +189,49 @@ def catalog_job():
     except Exception as e:
         return [],dict(id='vagalix',name='Vagalix · dados abertos CC BY 4.0',url='https://www.vagalix.com.br/dados/',ok=False,count=0,error=type(e).__name__,checked_at=STAMP)
 
+def brasil_job():
+    url='https://brasilemregra.com.br/dados/concursos.csv'
+    source_url='https://brasilemregra.com.br/dados/concursos/'
+    try:
+        raw=download(url,'Mozilla/5.0 (compatible; RadarConcursos/1.0; dados abertos)')
+        reader=csv.DictReader(io.StringIO(raw.decode('utf-8-sig')),delimiter=';')
+        expected={'orgao','uf','cargo','vagas','salario_maximo','escolaridade','inscricoes_ate','pagina'}
+        if not reader.fieldnames or not expected.issubset(reader.fieldnames):
+            raise ValueError('Cabeçalho CSV inesperado')
+        rows=[]
+        for c in reader:
+            title=clean(c.get('orgao')); page=safe_url(c.get('pagina'))
+            if not title or not page: continue
+            end=str(c.get('inscricoes_ate') or '').strip()
+            try:
+                if dt.date.fromisoformat(end)<NOW.date(): continue
+            except ValueError: continue
+            try:
+                salary=float(str(c.get('salario_maximo') or '').replace('.','').replace(',','.'))
+                if not 0<salary<1_000_000: salary=None
+            except ValueError: salary=None
+            vacancies_raw=str(c.get('vagas') or '').strip()
+            vacancies=int(vacancies_raw) if vacancies_raw.isdigit() else None
+            level={'medio':'Médio','tecnico':'Técnico','superior':'Superior','fundamental':'Fundamental'}.get(norm(str(c.get('escolaridade') or '').strip()))
+            uf=str(c.get('uf') or '').strip().upper()
+            if uf not in STATES: uf=''
+            start=str(c.get('inscricoes_de') or '').strip()
+            try: dt.date.fromisoformat(start)
+            except ValueError: start=None
+            cargo=clean(c.get('cargo'))
+            rows.append(dict(id='brasil-em-regra:'+hashlib.sha256(page.encode()).hexdigest()[:20],
+                title=title,cargo=cargo,url=page,edital_url='',source='Brasil em Regra',source_url=source_url,
+                license='CC BY 4.0',ufs=[uf] if uf else [],areas=classify(title+' '+cargo)['areas'],
+                levels=[level] if level else [],vacancies=vacancies,reserve='reserva' in norm(vacancies_raw),
+                salary_min=None,salary_max=salary,banca='',city='',inscricao_inicio=start,
+                inscricao_fim=end,prova=None,conferido_em=None,reference_date=NOW.date().isoformat(),kind='concurso'))
+        if len(rows)<100: raise ValueError('CSV incompleto')
+        return rows,dict(id='brasil-em-regra',name='Brasil em Regra · dados abertos CC BY 4.0',
+            url=source_url,ok=True,count=len(rows),checked_at=STAMP)
+    except Exception as e:
+        return [],dict(id='brasil-em-regra',name='Brasil em Regra · dados abertos CC BY 4.0',
+            url=source_url,ok=False,count=0,error=type(e).__name__,checked_at=STAMP)
+
 def collect():
     target=ROOT/'data'/'news.json'
     previous=json.loads(target.read_text()) if target.exists() else {'items':[]}
@@ -194,10 +239,12 @@ def collect():
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         jobs=[pool.submit(feed_job,k,q) for k,q in QUERIES]
         catalog_future=pool.submit(catalog_job)
+        brasil_future=pool.submit(brasil_job)
         for future in concurrent.futures.as_completed(jobs):
             rows, status=future.result(); found.extend(rows);health.append(status)
-        contests,catalog_status=catalog_future.result()
-        health.append(catalog_status)
+        vagalix,catalog_status=catalog_future.result()
+        brasil,brasil_status=brasil_future.result()
+        health.extend([catalog_status,brasil_status])
     healthy=[s for s in health if s['ok']]
     if not healthy:
         print('Todas as fontes falharam; arquivo anterior preservado.',file=sys.stderr)
@@ -207,10 +254,13 @@ def collect():
         if row['id'] in merged: row['first_seen_at']=merged[row['id']].get('first_seen_at',STAMP)
         merged[row['id']]=row
     items=sorted(merged.values(),key=lambda x:x['published_at'],reverse=True)[:2000]
-    if not contests:
-        contests=[x for x in previous.get('contests',[]) if x.get('inscricao_fim','') >= NOW.date().isoformat()]
+    if not vagalix:
+        vagalix=[x for x in previous.get('contests',[]) if x.get('source')=='Vagalix' and x.get('inscricao_fim','') >= NOW.date().isoformat()]
+    if not brasil:
+        brasil=[x for x in previous.get('contests',[]) if x.get('source')=='Brasil em Regra' and x.get('inscricao_fim','') >= NOW.date().isoformat()]
+    contests=brasil+vagalix
     if not items and not contests: raise SystemExit('Coleta sem registros. Não publica base vazia.')
-    output=dict(schema_version=2,updated_at=STAMP,refresh_minutes=30,coverage='Catálogo de inscrições abertas do Vagalix (CC BY 4.0) e notícias RSS complementares; cobertura parcial.',items=items,contests=contests,sources=sorted(health,key=lambda x:x['id']))
+    output=dict(schema_version=3,updated_at=STAMP,refresh_minutes=30,coverage='Registros de inscrições abertas das bases Brasil em Regra e Vagalix (CC BY 4.0), com possível sobreposição; cobertura parcial. Notícias RSS complementares.',items=items,contests=contests,sources=sorted(health,key=lambda x:x['id']))
     target.parent.mkdir(exist_ok=True)
     temp=target.with_suffix('.tmp');temp.write_text(json.dumps(output,ensure_ascii=False,separators=(',',':')));temp.replace(target)
     print(json.dumps({'items':len(items),'sources_ok':len(healthy),'sources_total':len(health),'updated_at':STAMP},ensure_ascii=False))
